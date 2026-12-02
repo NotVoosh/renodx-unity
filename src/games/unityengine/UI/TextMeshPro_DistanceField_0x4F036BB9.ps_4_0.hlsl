@@ -1,0 +1,86 @@
+#include "../common.hlsli"
+
+Texture2D<float4> t0 : register(t0);
+Texture2D<float4> t1 : register(t1);
+Texture2D<float4> t2 : register(t2);
+
+SamplerState s0_s : register(s0);
+SamplerState s1_s : register(s1);
+SamplerState s2_s : register(s2);
+
+cbuffer cb1 : register(b1){
+  float4 cb1[1];
+}
+
+cbuffer cb0 : register(b0){
+  float4 cb0[27];
+}
+
+#define cmp -
+
+void main(
+  float4 v0 : SV_POSITION0,
+  float4 v1 : COLOR0,
+  float2 v2 : TEXCOORD0,
+  float4 v3 : TEXCOORD1,
+  float4 v4 : TEXCOORD2,
+  float3 v5 : TEXCOORD3,
+  float4 v6 : TEXCOORD4,
+  float4 v7 : COLOR1,
+  float4 v8 : TEXCOORD5,
+  out float4 o0 : SV_Target0)
+{
+  float4 r0,r1,r2,r3;
+  uint4 bitmask, uiDest;
+  float4 fDest;
+
+  r0.xy = cb0[4].zw * cb1[0].yy + v8.zw;
+  r0.xyzw = t2.Sample(s1_s, r0.xy).xyzw;
+  r0.xyzw = r0.xyzw * cb0[5].xyzw;
+  r0.xyz = r0.www * r0.xyz;
+  r1.xyz = v1.xyz * cb0[3].xyz;
+  r2.xy = cb0[2].xy * cb1[0].yy + v8.xy;
+  r2.xyzw = t1.Sample(s0_s, r2.xy).xyzw;
+  r1.xyz = r1.xyz * r2.xyz;
+  r2.w = r2.w * cb0[3].w;
+  r2.xyz = r1.xyz * r2.www;
+  r0.xyzw = r0.xyzw + -r2.xyzw;
+  r1.x = cb0[6].x * cb0[22].w;
+  r1.x = r1.x * v3.y;
+  r1.y = min(r1.x, 1);
+  r1.x = r1.x * 0.5;
+  r1.y = sqrt(r1.y);
+  r3.xyzw = t0.Sample(s2_s, v2.xy).xyzw;
+  r1.z = -r3.w + v3.z;
+  r1.w = saturate(r1.z * v3.y + r1.x);
+  r1.x = r1.z * v3.y + -r1.x;
+  r1.y = r1.y * r1.w;
+  r0.xyzw = r1.yyyy * r0.xyzw + r2.xyzw;
+  r1.y = cb0[4].y * cb0[22].w;
+  r1.z = r1.y * v3.y;
+  r1.y = r1.y * v3.y + 1;
+  r1.x = r1.z * 0.5 + r1.x;
+  r1.x = saturate(r1.x / r1.y);
+  r1.x = -r1.x + 1;
+  r2.xyzw = r0.xyzw * r1.xxxx;
+  r0.x = -r0.w * r1.x + 1;
+  r1.xyzw = t0.Sample(s2_s, v6.xy).xyzw;
+  r0.y = saturate(r1.w * v6.z + -v6.w);
+  r1.xyzw = r0.yyyy * v7.xyzw;
+  r0.xyzw = r1.xyzw * r0.xxxx + r2.xyzw;
+  r1.xy = -cb0[26].xy + cb0[26].zw;
+  r1.xy = r1.xy + -abs(v4.xy);
+  r1.xy = saturate(r1.xy * v4.zw);
+  r1.x = r1.y * r1.x;
+  r0.xyzw = r0.xyzw * r1.xxxx;
+  o0.xyzw = r0.xyzw * v1.wwww;
+  if(CUSTOM_ROLLOFF_UI == 1.f){
+    o0.xyz = CUSTOM_GAMMA_SPACE != 0.f ? renodx::color::srgb::DecodeSafe(o0.xyz) : o0.xyz;
+    o0.xyz = rolloff(o0.xyz, 0.85f, true);
+    o0.xyz = CUSTOM_GAMMA_SPACE != 0.f ? renodx::color::srgb::EncodeSafe(o0.xyz) : o0.xyz;
+  } else if(CUSTOM_ROLLOFF_UI == 2.f){
+    o0.xyz = saturate(o0.xyz);
+  }
+  o0.w = saturate(o0.w);
+  return;
+}
