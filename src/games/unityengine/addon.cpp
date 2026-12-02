@@ -10,7 +10,12 @@
 //#define DEBUG_LEVEL_2
 #define RENODX_MODS_SWAPCHAIN_VERSION 2
 
+#include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
+#include <mutex>
+#include <unordered_set>
 
 #include <deps/imgui/imgui.h>
 #include <embed/shaders.h>
@@ -22,6 +27,7 @@
 #include "../../utils/date.hpp"
 #include "../../utils/settings.hpp"
 #include "../../utils/random.hpp"
+#include "../../utils/float16.hpp"
 #include "./dump_uber.hpp"
 #include "./shared.h"
 
@@ -4452,6 +4458,112 @@ void OnPresent(
         shader_injection.isClamped = shader_injection.isClamped < 2.f ? 0.f : shader_injection.isClamped;
 }
 
+// CPU readbacks (e.g. save thumbnails via ReadPixels): a staging texture caught by an
+// 8-bit upgrade holds RGBA16F, but the game reads it as 8-bit. Convert it back in place on map.
+std::mutex readback_mutex;
+std::unordered_set<uint64_t> readback_converted;
+
+const std::array<uint8_t, 65536>& ReadbackLut(bool srgb_encode) {
+  static const auto build = [](bool encode) {
+    std::array<uint8_t, 65536> lut{};
+    for (uint32_t i = 0; i < 65536; ++i) {
+      float v = renodx::utils::float16::Decode(static_cast<uint16_t>(i));
+      if (!(v > 0.f)) v = 0.f;  // also clears NaN
+      v = std::min(v, 1.f);
+      if (encode) v = v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.f / 2.4f) - 0.055f;
+      lut[i] = static_cast<uint8_t>(v * 255.f + 0.5f);
+    }
+    return lut;
+  };
+  static const auto encoded = build(true);
+  static const auto direct = build(false);
+  return srgb_encode ? encoded : direct;
+}
+
+void OnMapTextureRegion(
+    reshade::api::device* device,
+    reshade::api::resource resource,
+    uint32_t subresource,
+    const reshade::api::subresource_box* box,
+    reshade::api::map_access access,
+    reshade::api::subresource_data* data) {
+  if (data == nullptr || data->data == nullptr || box != nullptr) return;
+  if (access != reshade::api::map_access::read_only && access != reshade::api::map_access::read_write) return;
+  auto* info = renodx::utils::resource::GetResourceInfo(resource);
+  if (info == nullptr || !info->upgraded) return;
+  const auto& desc = info->desc;
+  if (desc.heap != reshade::api::memory_heap::gpu_to_cpu || desc.type != reshade::api::resource_type::texture_2d) return;
+  if (desc.texture.format != reshade::api::format::r16g16b16a16_typeless
+      && desc.texture.format != reshade::api::format::r16g16b16a16_float) return;
+
+  bool bgra;
+  switch (info->fallback_desc.texture.format) {
+    case reshade::api::format::r8g8b8a8_typeless:
+    case reshade::api::format::r8g8b8a8_unorm:
+    case reshade::api::format::r8g8b8a8_unorm_srgb:
+      bgra = false;
+      break;
+    case reshade::api::format::b8g8r8a8_typeless:
+    case reshade::api::format::b8g8r8a8_unorm:
+    case reshade::api::format::b8g8r8a8_unorm_srgb:
+      bgra = true;
+      break;
+    default:
+      return;
+  }
+
+  const uint32_t levels = std::max<uint32_t>(1u, desc.texture.levels);
+  const uint32_t mip = subresource % levels;
+  const uint32_t width = std::max(1u, desc.texture.width >> mip);
+  const uint32_t height = std::max(1u, desc.texture.height >> mip);
+  if (data->row_pitch < width * 8u) return;
+
+  {
+    const std::lock_guard lock(readback_mutex);
+    if (!readback_converted.insert(resource.handle).second) return;  // already converted since last copy
+  }
+
+  const auto& color_lut = ReadbackLut(gammaSpace == 0.f);
+  const auto& alpha_lut = ReadbackLut(false);
+  auto* base = static_cast<uint8_t*>(data->data);
+  for (uint32_t y = 0; y < height; ++y) {
+    auto* row = base + (static_cast<size_t>(y) * data->row_pitch);
+    const auto* src = reinterpret_cast<const uint16_t*>(row);
+    auto* dst = row;  // 4 bytes/px written over 8 bytes/px, never ahead of the read position
+    for (uint32_t x = 0; x < width; ++x) {
+      const uint8_t r = color_lut[src[(x * 4) + 0]];
+      const uint8_t g = color_lut[src[(x * 4) + 1]];
+      const uint8_t b = color_lut[src[(x * 4) + 2]];
+      const uint8_t a = alpha_lut[src[(x * 4) + 3]];
+      dst[(x * 4) + 0] = bgra ? b : r;
+      dst[(x * 4) + 1] = g;
+      dst[(x * 4) + 2] = bgra ? r : b;
+      dst[(x * 4) + 3] = a;
+    }
+  }
+}
+
+void ForgetReadback(reshade::api::resource resource) {
+  const std::lock_guard lock(readback_mutex);
+  readback_converted.erase(resource.handle);
+}
+
+bool Readback_OnCopyResource(reshade::api::command_list*, reshade::api::resource, reshade::api::resource dest) {
+  ForgetReadback(dest);
+  return false;
+}
+
+bool Readback_OnCopyTextureRegion(
+    reshade::api::command_list*, reshade::api::resource, uint32_t, const reshade::api::subresource_box*,
+    reshade::api::resource dest, uint32_t, const reshade::api::subresource_box*, reshade::api::filter_mode) {
+  ForgetReadback(dest);
+  return false;
+}
+
+void Readback_OnDestroyResource(reshade::api::device*, reshade::api::resource resource) {
+  ForgetReadback(resource);
+}
+
 bool initialized = false;
 
 bool IsCustomShader(std::uint32_t shader_hash) {
@@ -4488,6 +4600,10 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
       reshade::register_event<reshade::addon_event::init_swapchain>(OnInitSwapchain);
       reshade::register_event<reshade::addon_event::draw_indexed>(Blend_OnDrawIndexed);
       reshade::register_event<reshade::addon_event::present>(OnPresent);
+      reshade::register_event<reshade::addon_event::map_texture_region>(OnMapTextureRegion);
+      reshade::register_event<reshade::addon_event::copy_resource>(Readback_OnCopyResource);
+      reshade::register_event<reshade::addon_event::copy_texture_region>(Readback_OnCopyTextureRegion);
+      reshade::register_event<reshade::addon_event::destroy_resource>(Readback_OnDestroyResource);
         initialized = true;
       }
       break;
