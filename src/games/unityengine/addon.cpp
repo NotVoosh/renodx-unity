@@ -777,6 +777,8 @@ const ShaderItem INITIAL_SHADERS[] = {
     UberHDRPOnDraw(0xFDF96092),
     UberHDRPOnDraw(0xEFE2ADAE),
       // final pass
+    CountLinearOnDraw(0xE31FCB84),  // Dawn of War 4
+    CountLinearOnDraw(0xED9AF633),  // Dawn of War 4
     CountLinearOnDraw(0x0CF3B8B8),
     CountLinearOnDraw(0x0E1A7B34),
     CountLinearOnDraw(0x0E6EFF3C),
