@@ -3857,8 +3857,6 @@ const std::unordered_map<
             "DawnOfWar4.exe",  // W40k Dawn of War 4
             {
                 {"Upgrade_R11G11B10_FLOAT", UPGRADE_TYPE_OUTPUT_SIZE},  // Any adds a haze over the scene
-                {"Scaling_Offset", 1.f},
-                {"Tonemap_Offset", 1.f},
                 {"Use_Swapchain_Proxy", 1.f},
             },
         },
