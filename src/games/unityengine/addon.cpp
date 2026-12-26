@@ -22,6 +22,7 @@
 #include "../../utils/date.hpp"
 #include "../../utils/settings.hpp"
 #include "../../utils/random.hpp"
+#include "../../utils/state.hpp"
 #include "./dump_uber.hpp"
 #include "./shared.h"
 
@@ -1650,6 +1651,20 @@ const ShaderItem INITIAL_SHADERS[] = {
     /*CustomShaderEntry(0x6CA6AD34),  // FinalVisualAdjustments
     CustomShaderEntry(0x3D4B34E8),*/
     //CustomShaderEntry(0x25AD4F0D),
+    CustomShaderEntry(0xBC287AEC),  // SMT3HD AtlusMat_Adjust
+    CustomShaderEntry(0x909E62BB),  // SMT3HD AtlusMat_FldFilter
+    CustomShaderEntryCallback(0x04397738, [](reshade::api::command_list* cmd_list) {  // SMT3HD SemiTransparent 3D scene composite
+      auto* state = renodx::utils::state::GetCurrentState(cmd_list);
+      if (state == nullptr || state->render_targets.empty() || state->render_targets[0].handle == 0) return false;
+      auto* device = cmd_list->get_device();
+      auto res = device->get_resource_from_view(state->render_targets[0]);
+      if (res.handle == 0) return false;
+      auto desc = device->get_resource_desc(res);
+      if (desc.texture.width >= 1280u && (desc.texture.width * 9u == desc.texture.height * 16u)) {
+        return CountGammaTonemap1(cmd_list);
+      }
+      return false;
+    }),
     ////// CUSTOM END //////
     ////// DIVISION START //////
       // Bloom
